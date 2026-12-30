@@ -2,6 +2,7 @@ import { z } from "zod";
 import { jobSchema } from "../lib/validators/job";
 
 const sample = z.object({
+  sample: z.object({ matched: z.number().int().nonnegative(), refreshed_at: z.string() }),
   jobs: z.array(z.object({
     id: z.number().int(),
     title: z.string(),
@@ -32,8 +33,11 @@ async function preview() {
   const seen = new Set<number>();
   const cursors = new Set<string>();
   const rows = [];
+  let refreshedAt: string | undefined;
   while (true) {
     const page = sample.parse(await read(url));
+    refreshedAt ??= page.sample.refreshed_at;
+    if (refreshedAt !== page.sample.refreshed_at) throw new Error("Daily sample changed. Try again.");
     for (const job of page.jobs) {
       if (!job.remote || job.country !== "US" || seen.has(job.id)) continue;
       seen.add(job.id);
@@ -49,7 +53,10 @@ async function preview() {
       const { company, title } = result.data;
       rows.push({ company, title, alsoOnRemotive: remotive.has(key(company, title)) });
     }
-    if (!page.next_cursor) break;
+    if (!page.next_cursor) {
+      if (seen.size !== page.sample.matched) throw new Error("Incomplete remote sample");
+      break;
+    }
     if (cursors.has(page.next_cursor)) throw new Error("Repeated sample cursor");
     cursors.add(page.next_cursor);
     url.searchParams.set("cursor", page.next_cursor);
